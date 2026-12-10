@@ -222,6 +222,7 @@ class Room:
     shape: Shape
     kind: str
     entry_ids: set
+    exit_pts: list = field(default_factory=list)   # where exits/doors have been placed on this room's walls
 
     def to_world(self, u, v):
         return add(add(self.origin, mul(unit(self.h), u)), mul(unit(self.h + 90), v))
@@ -466,17 +467,21 @@ class Generator:
         w.hazard = None
         poly = rect(w.pos, w.h, length, w.w)
         bridge = None
+        detail = "an obstacle (no bridge)"
         if kind == "stream":
             bridge = "bridge" if self.r(20, "the stream (1-15 bridged, 16-20 an obstacle)") <= 15 else None
             self.say("  The stream is bridged." if bridge else "  The stream is an obstacle to be crossed.")
+            detail = "bridged" if bridge else detail
         elif kind == "river":
             n = self.r(20, "the river (1-10 bridged, 11-15 a boat, 16-20 an obstacle)")
             if n <= 10:
                 bridge = "bridge"
+                detail = "bridged"
                 self.say("  The river is bridged.")
             elif n <= 15:
                 bridge = "boat"
                 bank = "near" if self.r(2, "which bank the boat is on (1 = near, 2 = far)") == 1 else "far"
+                detail = f"a boat is moored on the {bank} bank"
                 self.say(f"  There is a boat on the {bank} bank.")
             else:
                 self.say("  The river is an obstacle.")
@@ -485,13 +490,18 @@ class Generator:
             n = self.r(20, "the chasm (1-10 bridged, 11-15 a jumping place, 16-20 an obstacle)")
             if n <= 10:
                 bridge = "bridge"
+                detail = f"{depth}' deep, bridged"
                 self.say(f"  The chasm ({depth}' deep) is bridged.")
             elif n <= 15:
                 bridge = "jump"
-                self.say(f"  The chasm ({depth}' deep) has a jumping place {5 * self.r(2, 'jump width (1 = 5 feet, 2 = 10 feet)')}' wide.")
+                jw = 5 * self.r(2, 'jump width (1 = 5 feet, 2 = 10 feet)')
+                detail = f"{depth}' deep, with a jumping place {jw}' wide"
+                self.say(f"  The chasm ({depth}' deep) has a jumping place {jw}' wide.")
             else:
+                detail = f"{depth}' deep, an obstacle (no bridge)"
                 self.say(f"  The chasm ({depth}' deep) is an obstacle.")
-        self.water.append(dict(kind=kind, poly=poly, bridge=bridge, pos=w.pos, h=w.h, length=length, width=w.w))
+        self.water.append(dict(kind=kind, poly=poly, bridge=bridge, pos=w.pos, h=w.h, length=length, width=w.w,
+                               where=w.area.name, detail=detail))
         self.side_record.append((None, f"{kind} {length}' wide crosses the passage at {self.loc(w.pos)}"
                                  f"{' (' + bridge + ')' if bridge else ' (obstacle)'}"))
 
@@ -1062,6 +1072,28 @@ class Generator:
                     return None          # the nearest real wall faces some other way
         return None
 
+    def open_neighbors(self, aid):
+        return {b if a == aid else a for a, b in self.open_pairs if aid in (a, b)}
+
+    def section_is_wall(self, room, pt, hd, half=5.0):
+        """True if the stretch of wall `half` feet either side of pt really is wall.  It is not if part of it is an
+        opening into an area joined to this room (the passage we came in by, a stairway ...), if a door is already
+        there, or if another exit of this room was already placed there.  Doors, and especially secret doors, only
+        belong in solid wall."""
+        n, o = unit(hd + 90), unit(hd)
+        openers = self.open_neighbors(room.area.id)
+        off = -half + 1.25
+        while off < half:
+            q = add(add(pt, mul(n, off)), mul(o, 1.25))
+            for layer in (self.owner, self.owner2):
+                i, j = int(q[0] / CS), int(q[1] / CS)
+                if 0 <= j < layer.shape[0] and 0 <= i < layer.shape[1] and int(layer[j, i]) in openers:
+                    return False
+            off += 2.5
+        if any(math.dist(d.pos, pt) < half for d in self.doors):
+            return False
+        return not any(math.dist(e, pt) < 5.0 for e in room.exit_pts)
+
     def wall_slots(self, room, wall):
         """The 10' sections of the named wall that really exist: list of (t, world point, outward heading)."""
         out, fixed, lo, hi, which = self.wall_geom(room, wall)
@@ -1071,7 +1103,7 @@ class Generator:
         for k in range(n):
             t = lo + (k + 0.5) * length / n
             hit = self.wall_hit(room, wall, t)
-            if hit:
+            if hit and self.section_is_wall(room, hit[0], hit[1]):
                 slots.append((t, hit[0], hit[1]))
         return slots
 
@@ -1096,6 +1128,8 @@ class Generator:
                 if tt - width / 2.0 < lo - 1e-6 or tt + width / 2.0 > hi + 1e-6:
                     continue
                 p2 = self.wall_hit(room, wall, tt)[0]
+                if not self.section_is_wall(room, p2, hd, width / 2.0):
+                    continue
                 m = (dot(p2, n) - width / 2.0) % 10
                 if (m < 1e-6 or abs(m - 10) < 1e-6) and (best is None or abs(k) < abs(best[0])):
                     best = (k, p2)
@@ -1142,6 +1176,7 @@ class Generator:
         self.say(f"  The d20 secret-door checks came up: {rolls}.")
 
     def secret_exit(self, room, pt, out):
+        room.exit_pts.append(pt)
         beyond = self.mapped_at(add(pt, mul(unit(out), 4)))
         if beyond != 0:
             self.say("  Beyond it is already-mapped space; it simply links back. [my call]")
@@ -1162,7 +1197,8 @@ class Generator:
             pt, out = self.pick_exit_point(room, wall, pw, "exit")
             if pt is not None:
                 break
-            self.say(f"  This shape has no real {wall} wall to put an exit in, so I roll TABLE V.D again. [my call]")
+            self.say(f"  There is no solid stretch of {wall} wall to put an exit in (it is open, already has a door, or "
+                     f"the shape has no wall there), so I roll TABLE V.D again. [my call]")
         if pt is None:
             self.say("  No usable wall could be found; the exit is dropped. [my call]")
             return
@@ -1170,6 +1206,7 @@ class Generator:
             self.say("  The space just beyond that wall is already mapped (or is off the sheet).")
             sub = TABLE_V_D_MAPPED.roll(self)
             if sub.key in ("secret", "oneway"):
+                room.exit_pts.append(pt)
                 self.doors.append(Door(pt, out, sub.key))
                 return
             opp = {"opposite": "same", "same": "opposite", "left": "right", "right": "left"}[wall]
@@ -1178,6 +1215,7 @@ class Generator:
             if pt is None or self.mapped_at(add(pt, mul(unit(out), 5))) != 0:
                 self.say("  That side is blocked too; the exit is dropped. [my call]")
                 return
+        room.exit_pts.append(pt)
         allowed = {room.area.id}
         if is_door:
             self.say(f"  The chamber's exit is a door in the {wall} wall (the sheet: door in chamber, passage in room).")
@@ -1536,6 +1574,28 @@ class Generator:
         out.append("Map markers:")
         for m in self.markers:
             out.append(f"   - {m.glyph}{m.num} at {self.loc(m.pos)}: {m.text}")
+        # terrain that is drawn on the map but belongs to a passage, not to a numbered room
+        out.append("")
+        out.append("Streams, rivers and chasms (light-blue/dark bands across a passage; positions are in feet "
+                   "east/north of the arrival stairs):")
+        crossings = [w for w in self.water if w["kind"] in ("stream", "river", "chasm")]
+        for w in crossings:
+            out.append(f"   - {w['kind'].capitalize()}, {w['length']}' wide, crossing the {w['where']} "
+                       f"at {self.loc(w['pos'])}: {w['detail']}")
+        if not crossings:
+            out.append("   - none")
+        out.append("")
+        out.append("Special passages:")
+        styles = {"col_center": "columns down the centre", "col_double": "a double row of columns",
+                  "gallery": "columns supporting 10'-wide upper galleries 20' above"}
+        found = False
+        for a in sorted(self.areas.values(), key=lambda a: a.id):
+            seen = {(sg["style"], sg["width"]) for sg in a.segments if sg["style"]}
+            for style, width in sorted(seen):
+                found = True
+                out.append(f"   - {a.name}: {width:g}' wide with {styles[style]}")
+        if not found:
+            out.append("   - none")
         return "\n".join(out)
 
 

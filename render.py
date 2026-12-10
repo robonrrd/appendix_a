@@ -71,13 +71,14 @@ def render(gen, path, ppf=4, ss=2, max_pixels=17_000_000, caption=True):
     wy = np.concatenate(wall_y).astype(np.int64) if wall_y else np.zeros(0, np.int64)
     wx = np.concatenate(wall_x).astype(np.int64) if wall_x else np.zeros(0, np.int64)
     wallmask = np.zeros((Hpx, Wpx), dtype=bool)
-    r = max(1, int(round(1.25 * S)))
+    # Wall half-thickness in feet (full thickness 1.5').  A square kernel, not a round one, so that a wall that
+    # stops (at a door, say) ends in a flat square end instead of a rounded cap.
+    r = max(1, int(round(0.75 * S)))
     for dy in range(-r, r + 1):
         for dx in range(-r, r + 1):
-            if dx * dx + dy * dy <= r * r:
-                yy, xx = wy + dy, wx + dx
-                ok = (yy >= 0) & (yy < Hpx) & (xx >= 0) & (xx < Wpx)
-                wallmask[yy[ok], xx[ok]] = True
+            yy, xx = wy + dy, wx + dx
+            ok = (yy >= 0) & (yy < Hpx) & (xx >= 0) & (xx < Wpx)
+            wallmask[yy[ok], xx[ok]] = True
     del L
 
     # ---- colour ----------------------------------------------------------------
@@ -189,8 +190,24 @@ def render(gen, path, ppf=4, ss=2, max_pixels=17_000_000, caption=True):
     for dr in gen.doors:
         u, n = unit(dr.heading), unit(dr.heading + 90)
         if dr.kind == "secret":
-            c = P(add(dr.pos, mul(u, -3.5)))
-            d.text(c, "S", fill=INK, font=font(7 * S), anchor="mm")
+            # A gap in the wall holding an "S" with a line through it.  The S is turned so that its long
+            # (top-to-bottom) axis runs along the wall, i.e. along the long side of an ordinary door, and the line
+            # runs the same way through the middle of the S.
+            long_ft, thick_ft = 7.0, 5.0
+            gap = [add(add(dr.pos, mul(u, thick_ft / 2)), mul(n, long_ft / 2)),
+                   add(add(dr.pos, mul(u, thick_ft / 2)), mul(n, -long_ft / 2)),
+                   add(add(dr.pos, mul(u, -thick_ft / 2)), mul(n, -long_ft / 2)),
+                   add(add(dr.pos, mul(u, -thick_ft / 2)), mul(n, long_ft / 2))]
+            d.polygon([P(p) for p in gap], fill=WHITE)
+            fpx = int(6.5 * S)
+            tile = Image.new("RGBA", (fpx * 3, fpx * 3), (0, 0, 0, 0))
+            ImageDraw.Draw(tile).text((fpx * 1.5, fpx * 1.5), "S", fill=INK + (255,), font=font(fpx), anchor="mm")
+            # glyph "up" is world north (90 degrees); we want it along n (heading + 90): turn it by `heading`
+            tile = tile.rotate(dr.heading, resample=Image.BICUBIC)
+            cx, cy = P(dr.pos)
+            img.paste(tile, (int(cx - tile.width / 2), int(cy - tile.height / 2)), tile)
+            d.line([P(add(dr.pos, mul(n, long_ft / 2))), P(add(dr.pos, mul(n, -long_ft / 2)))],
+                   fill=INK, width=max(1, lw // 2 * 2))
             continue
         quad = [add(add(dr.pos, mul(u, 2.4)), mul(n, 3.2)), add(add(dr.pos, mul(u, 2.4)), mul(n, -3.2)),
                 add(add(dr.pos, mul(u, -2.4)), mul(n, -3.2)), add(add(dr.pos, mul(u, -2.4)), mul(n, 3.2))]
