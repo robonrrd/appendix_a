@@ -2,6 +2,8 @@
 
 This is a Python implementation of the random dungeon generation tables in Appendix A of the AD&D 1st edition Dungeon Master's Guide (pp. 169-172).
 
+<img src="./header.png">
+
 
 ## Requirements
 ```
