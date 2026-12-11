@@ -22,7 +22,7 @@ pip install Pillow
 The code generates:
 - `PREFIX.png`, the map, using the classic AD&D 1e blue background map style
 - `PREFIX.log`, the full narrated transcript of the dungeon generation
-- `PREFIX.key.txt` (the DM_only record of monsters, treasure, and traps
+- `PREFIX.key.txt` (the DM-only record of monsters, treasure, and traps
 
 
 ## Code structure

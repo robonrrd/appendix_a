@@ -1,12 +1,15 @@
-"""Draw the finished level in the style of the blue megadungeon reference:
-flat blue ground, white floors on a light-blue 10' grid, walls as blue gaps between
-spaces, small outlined door squares, solid blue pillars, bold blue room numbers."""
-import math
+"""
+Draw the finished level in the style of AD&D 1st edition modules:
+flat blue background, white rooms or caverns on a light-blue 10' grid, walls as blue
+gaps between spaces, small outlined door squares, solid blue pillars, bold blue room
+numbers.
+"""
 
+import math
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
-
 from engine import add, mul, unit, poly_area
+
 
 # All colors sampled from a scan of an original AD&D 1e module.
 BG = (68, 147, 190)

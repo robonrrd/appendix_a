@@ -7,7 +7,7 @@ chambers etc. either extend the walker or spawn more walkers, which are queued
 and followed breadth-first until the level has the planned number of rooms.
 
 Everything is measured in feet.  One map square is 10'.  The geometry is kept
-as polygons; a 2.5' occupancy grid is used to decide whether something "fits"
+as polygons; a 0.5' occupancy grid is used to decide whether something "fits"
 (rule: "if a room won't fit, roll again / a smaller one must serve").
 
 Where the rules are silent or ambiguous, the choice made is announced
