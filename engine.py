@@ -23,11 +23,11 @@ import numpy as np
 
 from tables import *  # noqa: F401,F403
 
-CS = 0.5                      # occupancy grid resolution (feet)
+CS = 0.5  # occupancy grid resolution (feet)
 # Sample points are nudged by a tiny offset so that no sample ever lies exactly on a polygon edge
 # (45-degree edges pass exactly through grid-cell centres, which made flush neighbours look overlapping).
 JX, JY = 0.0137, 0.0071
-SECRET_DOOR_D20 = 1           # [my call] a wall section hides a secret door on 1 in 20 (the scan gives no odds)
+SECRET_DOOR_D20 = 1  # [my call] a wall section hides a secret door on 1 in 20 (the scan gives no odds)
 
 # --------------------------------------------------------------------------- geometry
 
@@ -59,12 +59,18 @@ def rect(p, h, length, width, back=0.0):
     a = add(p, mul(u, -back))
     b = add(p, mul(u, length))
     hw = width / 2.0
-    return [add(a, mul(n, hw)), add(b, mul(n, hw)), add(b, mul(n, -hw)), add(a, mul(n, -hw))]
+    return [
+        add(a, mul(n, hw)),
+        add(b, mul(n, hw)),
+        add(b, mul(n, -hw)),
+        add(a, mul(n, -hw)),
+    ]
 
 
 def clip_halfplane(poly, p0, h):
     """Keep the part of a polygon on the far side of the line through p0 perpendicular to heading h
-    (Sutherland-Hodgman against one half-plane).  Used so a passage leaving a wall starts flush with it."""
+    (Sutherland-Hodgman against one half-plane).  Used so a passage leaving a wall starts flush with it.
+    """
     n = unit(h)
 
     def d(p):
@@ -116,7 +122,16 @@ def poly_area(poly):
 
 
 def compass(h):
-    names = ["east", "northeast", "north", "northwest", "west", "southwest", "south", "southeast"]
+    names = [
+        "east",
+        "northeast",
+        "north",
+        "northwest",
+        "west",
+        "southwest",
+        "south",
+        "southeast",
+    ]
     h = h % 360
     if abs(h / 45 - round(h / 45)) < 1e-6:
         return names[int(round(h / 45)) % 8]
@@ -150,20 +165,22 @@ def r10(x):
 @dataclass
 class Area:
     id: int
-    kind: str                       # passage | room | chamber | cave | stairs
+    kind: str  # passage | room | chamber | cave | stairs
     polys: list = field(default_factory=list)
-    segments: list = field(default_factory=list)   # passages: dict(p0,p1,width,style)
+    segments: list = field(default_factory=list)  # passages: dict(p0,p1,width,style)
     label: int = None
     notes: list = field(default_factory=list)
     name: str = ""
-    allowed: set = field(default_factory=set)      # areas this one may legitimately overlap (set by spawn)
+    allowed: set = field(
+        default_factory=set
+    )  # areas this one may legitimately overlap (set by spawn)
 
 
 @dataclass
 class Door:
     pos: tuple
     heading: float
-    kind: str = "door"              # door | secret | oneway | illusion
+    kind: str = "door"  # door | secret | oneway | illusion
 
 
 @dataclass
@@ -186,10 +203,14 @@ class Walker:
     style: str = None
     hazard: tuple = None
     travel: float = 0.0
-    total: float = 0.0              # distance walked since the walker was created (never reset)
+    total: float = 0.0  # distance walked since the walker was created (never reset)
     curve: float = 0.0
-    clip: tuple = None              # (point, heading): never draw behind the wall plane through point
-    reach: float = 15.0             # how far from its start a walker may overlap the area it branched from
+    clip: tuple = (
+        None  # (point, heading): never draw behind the wall plane through point
+    )
+    reach: float = (
+        15.0  # how far from its start a walker may overlap the area it branched from
+    )
     after_door: bool = False
     done: bool = False
     peer: object = None
@@ -198,10 +219,10 @@ class Walker:
 @dataclass
 class Shape:
     name: str
-    polys: list                      # local coords: u forward from near wall, v to the left
+    polys: list  # local coords: u forward from near wall, v to the left
     sqft: float
     notes: list = field(default_factory=list)
-    features: list = field(default_factory=list)   # (kind, u, v, r)
+    features: list = field(default_factory=list)  # (kind, u, v, r)
     kind_override: str = None
 
     def __post_init__(self):
@@ -209,9 +230,17 @@ class Shape:
         self.umax = max(p[0] for p in pts)
         self.vmin = min(p[1] for p in pts)
         self.vmax = max(p[1] for p in pts)
-        self.is_rect = (len(self.polys) == 1 and len(self.polys[0]) == 4 and
-                        all(abs(p[0]) < 1e-9 or abs(p[0] - self.umax) < 1e-9 for p in self.polys[0]) and
-                        all(abs(p[1] - self.vmin) < 1e-9 or abs(p[1] - self.vmax) < 1e-9 for p in self.polys[0]))
+        self.is_rect = (
+            len(self.polys) == 1
+            and len(self.polys[0]) == 4
+            and all(
+                abs(p[0]) < 1e-9 or abs(p[0] - self.umax) < 1e-9 for p in self.polys[0]
+            )
+            and all(
+                abs(p[1] - self.vmin) < 1e-9 or abs(p[1] - self.vmax) < 1e-9
+                for p in self.polys[0]
+            )
+        )
 
 
 @dataclass
@@ -222,14 +251,21 @@ class Room:
     shape: Shape
     kind: str
     entry_ids: set
-    exit_pts: list = field(default_factory=list)   # where exits/doors have been placed on this room's walls
+    exit_pts: list = field(
+        default_factory=list
+    )  # where exits/doors have been placed on this room's walls
 
     def to_world(self, u, v):
         return add(add(self.origin, mul(unit(self.h), u)), mul(unit(self.h + 90), v))
 
 
 def rect_shape(across, deep, name=None):
-    pts = [(0, -across / 2.0), (0, across / 2.0), (deep, across / 2.0), (deep, -across / 2.0)]
+    pts = [
+        (0, -across / 2.0),
+        (0, across / 2.0),
+        (deep, across / 2.0),
+        (deep, -across / 2.0),
+    ]
     return Shape(name or f"{across}' x {deep}'", [pts], across * deep)
 
 
@@ -237,13 +273,23 @@ def rect_shape(across, deep, name=None):
 
 
 class Generator:
-    def __init__(self, seed=None, manual=False, cells_w=80, cells_h=60, max_areas=25, level=1,
-                 echo=True):
+    def __init__(
+        self,
+        seed=None,
+        manual=False,
+        cells_w=80,
+        cells_h=60,
+        max_areas=25,
+        level=1,
+        echo=True,
+    ):
         if seed is None:
-            seed = random.randrange(10 ** 6)
+            seed = random.randrange(10**6)
         self.seed = seed
         self.rng = random.Random(seed)
-        self.shape_rng = random.Random(seed + 7919)   # irregular cave outlines (not a "roll")
+        self.shape_rng = random.Random(
+            seed + 7919
+        )  # irregular cave outlines (not a "roll")
         self.manual = manual
         self.echo = echo
         self.level = level
@@ -259,16 +305,16 @@ class Generator:
         self.room_count = 0
         self.doors = []
         self.markers = []
-        self.water = []          # dict(kind, poly, bridge, ...)
-        self.stairs = []         # dict(pos, h, length, width, glyph)
-        self.extras = []         # (kind, x, y, r)  well / shaft
+        self.water = []  # dict(kind, poly, bridge, ...)
+        self.stairs = []  # dict(pos, h, length, width, glyph)
+        self.extras = []  # (kind, x, y, r)  well / shaft
         self.gas = []
         self.open_pairs = set()
         self.queue = collections.deque()
         self.transcript = []
         self.origin = (0.0, 0.0)
         self.table_i_rolls = 0
-        self.side_record = []    # (area label or None, text)
+        self.side_record = []  # (area label or None, text)
         self.rooms = []
         self.overlaps = []
 
@@ -283,8 +329,10 @@ class Generator:
             return self.rng.randint(1, sides)
         while True:
             try:
-                s = input(f"  >> roll a d{sides if sides != 100 else '% (00 = 100)'}"
-                          f"{' for ' + label if label else ''}: ").strip()
+                s = input(
+                    f"  >> roll a d{sides if sides != 100 else '% (00 = 100)'}"
+                    f"{' for ' + label if label else ''}: "
+                ).strip()
                 n = 100 if (sides == 100 and s == "00") else int(s)
                 if 1 <= n <= sides:
                     return n
@@ -321,8 +369,12 @@ class Generator:
 
     def fits(self, polys, allowed):
         for poly in polys:
-            if (min(p[0] for p in poly) < -1e-6 or max(p[0] for p in poly) > self.W + 1e-6 or
-                    min(p[1] for p in poly) < -1e-6 or max(p[1] for p in poly) > self.H + 1e-6):
+            if (
+                min(p[0] for p in poly) < -1e-6
+                or max(p[0] for p in poly) > self.W + 1e-6
+                or min(p[1] for p in poly) < -1e-6
+                or max(p[1] for p in poly) > self.H + 1e-6
+            ):
                 return False
             c = self._cells(poly)
             if c is None:
@@ -338,7 +390,7 @@ class Generator:
         i, j = int(p[0] / CS), int(p[1] / CS)
         if 0 <= j < self.owner.shape[0] and 0 <= i < self.owner.shape[1]:
             return int(self.owner[j, i])
-        return -1   # off the sheet counts as "mapped"
+        return -1  # off the sheet counts as "mapped"
 
     def commit(self, area, polys):
         for poly in polys:
@@ -377,22 +429,40 @@ class Generator:
         return n
 
     # ------------------------------------------------------------------ walkers
-    def spawn(self, pos, h, width, parent_ids, name, open_to=(), advance=30.0, style=None,
-              hazard=None, curve=0.0, clip=None, reach=15.0):
+    def spawn(
+        self,
+        pos,
+        h,
+        width,
+        parent_ids,
+        name,
+        open_to=(),
+        advance=30.0,
+        style=None,
+        hazard=None,
+        curve=0.0,
+        clip=None,
+        reach=15.0,
+    ):
         a = self.new_area("passage", name)
         for o in open_to:
             self.connect(o, a.id)
-        w = Walker(pos, h, width, a, set(parent_ids), name, advance, style, hazard, 0.0, curve)
+        w = Walker(
+            pos, h, width, a, set(parent_ids), name, advance, style, hazard, 0.0, curve
+        )
         w.clip = clip
         w.reach = reach
-        a.allowed = w.allowed          # same set object: later "|=" updates are seen by the validator
+        a.allowed = (
+            w.allowed
+        )  # same set object: later "|=" updates are seen by the validator
         self.queue.append(w)
         return w
 
     def walker_allowed(self, w):
         """Areas a walker's next stretch of passage may overlap.  Inside the junction zone it started in (`reach`
         feet, enough to leave a parent passage even at a shallow angle) it may overlap the passage it branched
-        from and its sibling branches; beyond that only itself, so a passage can never double back into its parent."""
+        from and its sibling branches; beyond that only itself, so a passage can never double back into its parent.
+        """
         return (w.allowed | {w.area.id}) if w.total < w.reach else {w.area.id}
 
     def can_start(self, p, h, width, allowed, clip=None):
@@ -404,9 +474,14 @@ class Generator:
     def paint(self, w, poly, p1, length):
         self.commit(w.area, [poly])
         segs = w.area.segments
-        if (segs and abs(segs[-1]["h"] - w.h) < 1e-6 and segs[-1]["width"] == w.w and
-                segs[-1]["style"] == w.style and
-                abs(segs[-1]["p1"][0] - w.pos[0]) < 1e-6 and abs(segs[-1]["p1"][1] - w.pos[1]) < 1e-6):
+        if (
+            segs
+            and abs(segs[-1]["h"] - w.h) < 1e-6
+            and segs[-1]["width"] == w.w
+            and segs[-1]["style"] == w.style
+            and abs(segs[-1]["p1"][0] - w.pos[0]) < 1e-6
+            and abs(segs[-1]["p1"][1] - w.pos[1]) < 1e-6
+        ):
             segs[-1]["p1"] = p1
         else:
             segs.append(dict(p0=w.pos, p1=p1, h=w.h, width=w.w, style=w.style))
@@ -423,8 +498,10 @@ class Generator:
             if w.clip:
                 poly = clip_halfplane(poly, *w.clip)
             if len(poly) >= 3 and not self.fits([poly], self.walker_allowed(w)):
-                self.say(f"  The passage runs into already-mapped space (or the edge of the sheet) "
-                         f"after {moved:g}'. It stops here as a dead end. [my call]")
+                self.say(
+                    f"  The passage runs into already-mapped space (or the edge of the sheet) "
+                    f"after {moved:g}'. It stops here as a dead end. [my call]"
+                )
                 return False
             if len(poly) >= 3:
                 self.paint(w, poly, p1, step)
@@ -450,8 +527,11 @@ class Generator:
         d = dict(sp.data)
         d.setdefault("hazard", None)
         if d["style"] == "gallery":
-            end = "at the end of the passage" if self.r(20, "where the stairs up to the gallery go") <= 15 \
+            end = (
+                "at the end of the passage"
+                if self.r(20, "where the stairs up to the gallery go") <= 15
                 else "at the beginning of the passage"
+            )
             self.say(f"  The stairs up to the galleries are {end}.")
         return d
 
@@ -469,8 +549,16 @@ class Generator:
         bridge = None
         detail = "an obstacle (no bridge)"
         if kind == "stream":
-            bridge = "bridge" if self.r(20, "the stream (1-15 bridged, 16-20 an obstacle)") <= 15 else None
-            self.say("  The stream is bridged." if bridge else "  The stream is an obstacle to be crossed.")
+            bridge = (
+                "bridge"
+                if self.r(20, "the stream (1-15 bridged, 16-20 an obstacle)") <= 15
+                else None
+            )
+            self.say(
+                "  The stream is bridged."
+                if bridge
+                else "  The stream is an obstacle to be crossed."
+            )
             detail = "bridged" if bridge else detail
         elif kind == "river":
             n = self.r(20, "the river (1-10 bridged, 11-15 a boat, 16-20 an obstacle)")
@@ -480,46 +568,79 @@ class Generator:
                 self.say("  The river is bridged.")
             elif n <= 15:
                 bridge = "boat"
-                bank = "near" if self.r(2, "which bank the boat is on (1 = near, 2 = far)") == 1 else "far"
+                bank = (
+                    "near"
+                    if self.r(2, "which bank the boat is on (1 = near, 2 = far)") == 1
+                    else "far"
+                )
                 detail = f"a boat is moored on the {bank} bank"
                 self.say(f"  There is a boat on the {bank} bank.")
             else:
                 self.say("  The river is an obstacle.")
         else:
-            depth = 150 + 10 * (self.r(6, "chasm depth (150' + 10' per pip over 1)") - 1)
-            n = self.r(20, "the chasm (1-10 bridged, 11-15 a jumping place, 16-20 an obstacle)")
+            depth = 150 + 10 * (
+                self.r(6, "chasm depth (150' + 10' per pip over 1)") - 1
+            )
+            n = self.r(
+                20, "the chasm (1-10 bridged, 11-15 a jumping place, 16-20 an obstacle)"
+            )
             if n <= 10:
                 bridge = "bridge"
                 detail = f"{depth}' deep, bridged"
                 self.say(f"  The chasm ({depth}' deep) is bridged.")
             elif n <= 15:
                 bridge = "jump"
-                jw = 5 * self.r(2, 'jump width (1 = 5 feet, 2 = 10 feet)')
+                jw = 5 * self.r(2, "jump width (1 = 5 feet, 2 = 10 feet)")
                 detail = f"{depth}' deep, with a jumping place {jw}' wide"
                 self.say(f"  The chasm ({depth}' deep) has a jumping place {jw}' wide.")
             else:
                 detail = f"{depth}' deep, an obstacle (no bridge)"
                 self.say(f"  The chasm ({depth}' deep) is an obstacle.")
-        self.water.append(dict(kind=kind, poly=poly, bridge=bridge, pos=w.pos, h=w.h, length=length, width=w.w,
-                               where=w.area.name, detail=detail))
-        self.side_record.append((None, f"{kind} {length}' wide crosses the passage at {self.loc(w.pos)}"
-                                 f"{' (' + bridge + ')' if bridge else ' (obstacle)'}"))
+        self.water.append(
+            dict(
+                kind=kind,
+                poly=poly,
+                bridge=bridge,
+                pos=w.pos,
+                h=w.h,
+                length=length,
+                width=w.w,
+                where=w.area.name,
+                detail=detail,
+            )
+        )
+        self.side_record.append(
+            (
+                None,
+                f"{kind} {length}' wide crosses the passage at {self.loc(w.pos)}"
+                f"{' (' + bridge + ')' if bridge else ' (obstacle)'}",
+            )
+        )
 
     # ------------------------------------------------------------------ main loop
     def generate(self, start="random"):
         self.say(f"RANDOM DUNGEON GENERATION (Appendix A) -- seed {self.seed}")
-        self.say(f"Level sheet: {self.W / 10:.0f} x {self.H / 10:.0f} squares of 10 feet; "
-                 f"aiming for about {self.max_areas} rooms/chambers/caves.")
+        self.say(
+            f"Level sheet: {self.W / 10:.0f} x {self.H / 10:.0f} squares of 10 feet; "
+            f"aiming for about {self.max_areas} rooms/chambers/caves."
+        )
         self.setup_start(start)
         self.drain()
         floor = max(3, self.max_areas // 3)
         tries = 0
-        while self.room_count < floor and self.rooms and tries < 40 and self.table_i_rolls < 600:
+        while (
+            self.room_count < floor
+            and self.rooms
+            and tries < 40
+            and self.table_i_rolls < 600
+        ):
             tries += 1
             room = self.shape_rng.choice(self.rooms)
             self.say("")
-            self.say(f"The level has died out with only {self.room_count} area(s). 'Discretion must prevail': "
-                     f"the party searches the walls of area {room.area.label} again for a secret door. [my call]")
+            self.say(
+                f"The level has died out with only {self.room_count} area(s). 'Discretion must prevail': "
+                f"the party searches the walls of area {room.area.label} again for a secret door. [my call]"
+            )
             self.zero_exit_search(room)
             self.drain()
         self.say("")
@@ -527,22 +648,32 @@ class Generator:
         if bad:
             self.say(f"INTEGRITY CHECK: {len(bad)} unintended overlap(s) found:")
             for p, q, c in bad:
-                self.say(f"   - {self.describe(p)} overlaps {self.describe(q)} by about {c:.0f} sq. ft.")
+                self.say(
+                    f"   - {self.describe(p)} overlaps {self.describe(q)} by about {c:.0f} sq. ft."
+                )
         else:
             self.say("Integrity check: no areas overlap.")
         if self.queue or self.room_count >= self.max_areas:
-            self.say(f"The level has reached its planned size ({self.room_count} rooms, chambers and caves). "
-                     f"{len(self.queue)} passage(s) are left unexplored; draw them as open stubs.")
+            self.say(
+                f"The level has reached its planned size ({self.room_count} rooms, chambers and caves). "
+                f"{len(self.queue)} passage(s) are left unexplored; draw them as open stubs."
+            )
         else:
-            self.say(f"Every passage has ended. The level has {self.room_count} rooms, chambers and caves.")
+            self.say(
+                f"Every passage has ended. The level has {self.room_count} rooms, chambers and caves."
+            )
 
     def drain(self):
-        while self.queue and self.room_count < self.max_areas and self.table_i_rolls < 600:
+        while (
+            self.queue and self.room_count < self.max_areas and self.table_i_rolls < 600
+        ):
             self.run_walker(self.queue.popleft())
 
     def run_walker(self, w):
         self.say("")
-        self.say(f"=== Following the {w.name}, from {self.loc(w.pos)} heading {compass(w.h)}, {w.w:g}' wide ===")
+        self.say(
+            f"=== Following the {w.name}, from {self.loc(w.pos)} heading {compass(w.h)}, {w.w:g}' wide ==="
+        )
         if w.curve:
             for _ in range(3):
                 if not self.advance_walker(w, 10):
@@ -550,7 +681,9 @@ class Generator:
                 old = w.h
                 w.h += w.curve / 3.0
                 if not self.joint(w, old, w.w):
-                    self.say("  There is no room for the curve; the passage ends. [my call]")
+                    self.say(
+                        "  There is no room for the curve; the passage ends. [my call]"
+                    )
                     return
         while not w.done:
             if self.room_count >= self.max_areas or self.table_i_rolls >= 600:
@@ -564,8 +697,10 @@ class Generator:
             if w.after_door:
                 w.after_door = False
                 if row.key != "door":
-                    self.say("  That is not another door, so per the TABLE II footnote I ignore it and "
-                             "check again 30' past the door.")
+                    self.say(
+                        "  That is not another door, so per the TABLE II footnote I ignore it and "
+                        "check again 30' past the door."
+                    )
                     w.advance = 30
                     continue
             getattr(self, "do_" + row.key)(w)
@@ -579,7 +714,9 @@ class Generator:
         pid = {w.area.id}
         allowed = set(pid)
         if loc.key == "ahead":
-            self.say(f"  The passage ends at a door straight ahead at {self.loc(w.pos)}.")
+            self.say(
+                f"  The passage ends at a door straight ahead at {self.loc(w.pos)}."
+            )
             self.beyond_door(w.pos, w.h, w.h, allowed, "ahead")
             w.done = True
         else:
@@ -594,24 +731,37 @@ class Generator:
         row = TABLE_III.roll(self)
         pid = {w.area.id}
         k = row.key
-        branches = []          # (angle, curve?, label)
+        branches = []  # (angle, curve?, label)
         main_continues = True
         if k in ("L90", "R90", "L45", "R45", "L135", "R135"):
             branches.append((row.data, 0, row.text.split("branching ")[1]))
         elif k in ("Lcurve", "Rcurve"):
             sgn = 1 if row.data > 0 else -1
-            branches.append((90 * sgn, -45 * sgn, "curving " + ("left" if sgn > 0 else "right") + " 45 degrees ahead"))
+            branches.append(
+                (
+                    90 * sgn,
+                    -45 * sgn,
+                    "curving " + ("left" if sgn > 0 else "right") + " 45 degrees ahead",
+                )
+            )
         elif k == "T":
             branches += [(90, 0, "left 90 degrees"), (-90, 0, "right 90 degrees")]
             main_continues = False
         elif k == "Y":
-            branches += [(45, 0, "left 45 degrees ahead"), (-45, 0, "right 45 degrees ahead")]
+            branches += [
+                (45, 0, "left 45 degrees ahead"),
+                (-45, 0, "right 45 degrees ahead"),
+            ]
             main_continues = False
         elif k == "four_way":
             branches += [(90, 0, "left 90 degrees"), (-90, 0, "right 90 degrees")]
         elif k == "X":
-            branches += [(45, 0, "left 45 degrees ahead"), (-45, 0, "right 45 degrees ahead"),
-                         (135, 0, "left 45 degrees behind"), (-135, 0, "right 45 degrees behind")]
+            branches += [
+                (45, 0, "left 45 degrees ahead"),
+                (-45, 0, "right 45 degrees ahead"),
+                (135, 0, "left 45 degrees behind"),
+                (-135, 0, "right 45 degrees behind"),
+            ]
         sibs = []
         for ang, curve, label in branches:
             wd = self.roll_width(f"width of the passage {label}")
@@ -625,18 +775,29 @@ class Generator:
                     shift = 0
                 start = add(w.pos, mul(unit(w.h), shift))
             if not self.can_start(start, h2, wd["width"], pid):
-                self.say(f"  There is no room for the passage {label}; it is dropped. [my call]")
+                self.say(
+                    f"  There is no room for the passage {label}; it is dropped. [my call]"
+                )
                 continue
-            nw = self.spawn(start, h2, wd["width"], pid, f"side passage {label}", open_to=[w.area.id],
-                            reach=20 + w.w / 2.0 + wd["width"] / 2.0,
-                            style=wd["style"], hazard=wd["hazard"], curve=curve)
+            nw = self.spawn(
+                start,
+                h2,
+                wd["width"],
+                pid,
+                f"side passage {label}",
+                open_to=[w.area.id],
+                reach=20 + w.w / 2.0 + wd["width"] / 2.0,
+                style=wd["style"],
+                hazard=wd["hazard"],
+                curve=curve,
+            )
             sibs.append(nw)
         ids = {s.area.id for s in sibs}
         for s in sibs:
             s.allowed |= ids
         # branches that start at the same junction are one open space, so no wall is drawn between them
         for i, s1 in enumerate(sibs):
-            for s2 in sibs[i + 1:]:
+            for s2 in sibs[i + 1 :]:
                 self.connect(s1.area.id, s2.area.id)
         if main_continues:
             w.advance = 30
@@ -653,7 +814,9 @@ class Generator:
             s = dot(w.pos, unit(w.h))
             delta = (nw / 2.0 % 10 - s) % 10
             if delta > 1e-6 and abs(delta - 10) > 1e-6:
-                self.say(f"  Going on {delta:g}' so that the new passage lines up with the grid. [my call]")
+                self.say(
+                    f"  Going on {delta:g}' so that the new passage lines up with the grid. [my call]"
+                )
                 if not self.advance_walker(w, delta):
                     w.done = True
                     return
@@ -668,7 +831,9 @@ class Generator:
 
     def do_chamber(self, w):
         allowed = {w.area.id}
-        room = self.build_room(w.pos, w.h, "chamber", allowed, open_ids=[w.area.id], pw=w.w)
+        room = self.build_room(
+            w.pos, w.h, "chamber", allowed, open_ids=[w.area.id], pw=w.w
+        )
         if room is None:
             self.say("  Nothing fits there; the passage dead-ends instead. [my call]")
             self.search_secret_doors(w)
@@ -680,9 +845,15 @@ class Generator:
         w.done = True
 
     def do_wandering(self, w):
-        n = self.mark(w.pos, "W", "wandering monster met here (determine on Appendix C, Dungeon Encounter Matrix)")
-        self.say(f"  A wandering monster (W{n}) turns up -- roll on Appendix C. Checking again immediately to "
-                 f"see what lies ahead, which decides the direction the monster approaches from.")
+        n = self.mark(
+            w.pos,
+            "W",
+            "wandering monster met here (determine on Appendix C, Dungeon Encounter Matrix)",
+        )
+        self.say(
+            f"  A wandering monster (W{n}) turns up -- roll on Appendix C. Checking again immediately to "
+            f"see what lies ahead, which decides the direction the monster approaches from."
+        )
         w.advance = 0
 
     def do_trap(self, w):
@@ -698,8 +869,16 @@ class Generator:
         for k in range(slots):
             off = (k - (slots - 1) / 2.0) * 10
             spots.append(("ahead", add(add(w.pos, mul(unit(n), off)), (0, 0)), f))
-        spots.append(("left", add(add(w.pos, mul(unit(n), w.w / 2.0)), mul(unit(f), -5)), n))
-        spots.append(("right", add(add(w.pos, mul(unit(n), -w.w / 2.0)), mul(unit(f), -5)), f - 90))
+        spots.append(
+            ("left", add(add(w.pos, mul(unit(n), w.w / 2.0)), mul(unit(f), -5)), n)
+        )
+        spots.append(
+            (
+                "right",
+                add(add(w.pos, mul(unit(n), -w.w / 2.0)), mul(unit(f), -5)),
+                f - 90,
+            )
+        )
         rolls = []
         found = []
         for name, p, outward in spots:
@@ -707,8 +886,10 @@ class Generator:
             rolls.append(f"{name} {v}")
             if v <= SECRET_DOOR_D20:
                 found.append((name, p, outward))
-        self.say(f"  Checking the walls of the dead end for secret doors (d20, 1 = secret door [my call: no odds are "
-                 f"given]): {', '.join(rolls)}.")
+        self.say(
+            f"  Checking the walls of the dead end for secret doors (d20, 1 = secret door [my call: no odds are "
+            f"given]): {', '.join(rolls)}."
+        )
         allowed = {w.area.id}
         for name, p, outward in found:
             self.say(f"  A secret door in the {name} wall!")
@@ -723,18 +904,40 @@ class Generator:
         ok = False
         if k == "parallel" and kind == "ahead":
             self.say("  The door is straight ahead, so the result is a 10' x 10' room.")
-            ok = self.build_room(p, door_h, "room", allowed, fixed=rect_shape(10, 10)) is not None
+            ok = (
+                self.build_room(p, door_h, "room", allowed, fixed=rect_shape(10, 10))
+                is not None
+            )
         elif k == "parallel":
             wd = self.roll_width("width of the parallel passage")
             c = add(p, mul(unit(door_h), wd["width"] / 2.0))
             back = (travel_h + 180) % 360
-            if (self.can_start(c, travel_h, wd["width"], set()) and
-                    self.can_start(c, back, wd["width"], set())):
+            if self.can_start(c, travel_h, wd["width"], set()) and self.can_start(
+                c, back, wd["width"], set()
+            ):
                 # lies flush alongside the passage with the door: it may touch it but never overlap it
-                a = self.spawn(c, travel_h, wd["width"], set(), "parallel passage (ahead half)", reach=0,
-                               style=wd["style"], hazard=wd["hazard"], advance=30)
-                b = self.spawn(c, back, wd["width"], set(), "parallel passage (behind half)", reach=0,
-                               style=wd["style"], hazard=wd["hazard"], advance=30)
+                a = self.spawn(
+                    c,
+                    travel_h,
+                    wd["width"],
+                    set(),
+                    "parallel passage (ahead half)",
+                    reach=0,
+                    style=wd["style"],
+                    hazard=wd["hazard"],
+                    advance=30,
+                )
+                b = self.spawn(
+                    c,
+                    back,
+                    wd["width"],
+                    set(),
+                    "parallel passage (behind half)",
+                    reach=0,
+                    style=wd["style"],
+                    hazard=wd["hazard"],
+                    advance=30,
+                )
                 self.connect(a.area.id, b.area.id)
                 ok = True
             else:
@@ -743,34 +946,65 @@ class Generator:
             if k == "straight":
                 h2 = door_h
             else:
-                cross = unit(door_h)[0] * unit(travel_h)[1] - unit(door_h)[1] * unit(travel_h)[0]
+                cross = (
+                    unit(door_h)[0] * unit(travel_h)[1]
+                    - unit(door_h)[1] * unit(travel_h)[0]
+                )
                 if abs(cross) < 1e-6:
-                    side = 1 if self.r(2, "which way the 45-degree passage veers (1 = left, 2 = right) [my call]") == 1 else -1
+                    side = (
+                        1
+                        if self.r(
+                            2,
+                            "which way the 45-degree passage veers (1 = left, 2 = right) [my call]",
+                        )
+                        == 1
+                        else -1
+                    )
                 else:
-                    side = 1 if cross > 0 else -1     # +1 = travel direction lies to the left of the door
+                    side = (
+                        1 if cross > 0 else -1
+                    )  # +1 = travel direction lies to the left of the door
                 h2 = door_h + (45 * side if k == "diag_ahead" else -45 * side)
             wd = self.roll_width("width of the passage beyond the door")
             if self.can_start(p, h2, wd["width"], set(), clip=(p, door_h)):
-                self.spawn(p, h2, wd["width"], set(), f"passage beyond the door (heading {compass(h2)})",
-                           clip=(p, door_h), reach=0,
-                           style=wd["style"], hazard=wd["hazard"])
+                self.spawn(
+                    p,
+                    h2,
+                    wd["width"],
+                    set(),
+                    f"passage beyond the door (heading {compass(h2)})",
+                    clip=(p, door_h),
+                    reach=0,
+                    style=wd["style"],
+                    hazard=wd["hazard"],
+                )
                 ok = True
             else:
                 self.say("  The passage beyond the door will not fit.")
         else:
-            ok = self.build_room(p, door_h, "room" if k == "room" else "chamber", allowed) is not None
+            ok = (
+                self.build_room(
+                    p, door_h, "room" if k == "room" else "chamber", allowed
+                )
+                is not None
+            )
         if ok:
             self.doors.append(Door(p, door_h, door_kind))
         else:
-            self.say("  Nothing fits behind that door, so the door is not drawn. [my call]")
+            self.say(
+                "  Nothing fits behind that door, so the door is not drawn. [my call]"
+            )
         return ok
 
     # ------------------------------------------------------------------ rooms
     def orient(self, a, b):
         if a == b:
             return a, b
-        n = self.r(2, f"which way the {min(a, b)}' x {max(a, b)}' space is turned -- the sheet is silent, "
-                      f"so 1 = long side runs away from the entrance, 2 = long side lies across it [my call]")
+        n = self.r(
+            2,
+            f"which way the {min(a, b)}' x {max(a, b)}' space is turned -- the sheet is silent, "
+            f"so 1 = long side runs away from the entrance, 2 = long side lies across it [my call]",
+        )
         return (min(a, b), max(a, b)) if n == 1 else (max(a, b), min(a, b))
 
     def roll_size(self):
@@ -813,10 +1047,18 @@ class Generator:
         k = srow.key
         if k == "circle":
             D = r10(math.sqrt(4 * A / math.pi))
-            poly = [(D / 2 + D / 2 * math.cos(2 * math.pi * i / 32 + math.pi),
-                     D / 2 * math.sin(2 * math.pi * i / 32 + math.pi)) for i in range(32)]
+            poly = [
+                (
+                    D / 2 + D / 2 * math.cos(2 * math.pi * i / 32 + math.pi),
+                    D / 2 * math.sin(2 * math.pi * i / 32 + math.pi),
+                )
+                for i in range(32)
+            ]
             sh = Shape(f"circular, about {D}' across", [poly], A)
-            n = self.r(20, "the circular room's centre feature (1-5 pool, 6-7 well, 8-10 shaft, 11-20 normal)")
+            n = self.r(
+                20,
+                "the circular room's centre feature (1-5 pool, 6-7 well, 8-10 shaft, 11-20 normal)",
+            )
             if n <= 5:
                 sh.features.append(("pool", D / 2, 0, D / 6.0))
                 row = TABLE_VIII_A.roll(self, "details of the pool")
@@ -832,32 +1074,69 @@ class Generator:
             return sh
         if k == "triangle":
             S = r10(math.sqrt(2 * A))
-            return Shape(f"triangular, {S}' base", [[(0, -S / 2.0), (0, S / 2.0), (S, 0)]], A)
+            return Shape(
+                f"triangular, {S}' base", [[(0, -S / 2.0), (0, S / 2.0), (S, 0)]], A
+            )
         if k == "trapezoid":
             S = r10(math.sqrt(A / 0.75))
-            return Shape(f"trapezoidal, about {S}' x {S}'",
-                         [[(0, -S / 2.0), (0, S / 2.0), (S, S / 4.0), (S, -S / 4.0)]], A)
+            return Shape(
+                f"trapezoidal, about {S}' x {S}'",
+                [[(0, -S / 2.0), (0, S / 2.0), (S, S / 4.0), (S, -S / 4.0)]],
+                A,
+            )
         if k == "odd":
             S = r10(math.sqrt(A / 0.75))
-            return Shape(f"odd-shaped (L), about {S}' x {S}'",
-                         [[(0, -S / 2.0), (0, S / 2.0), (S / 2.0, S / 2.0), (S / 2.0, 0), (S, 0), (S, -S / 2.0)]], A)
+            return Shape(
+                f"odd-shaped (L), about {S}' x {S}'",
+                [
+                    [
+                        (0, -S / 2.0),
+                        (0, S / 2.0),
+                        (S / 2.0, S / 2.0),
+                        (S / 2.0, 0),
+                        (S, 0),
+                        (S, -S / 2.0),
+                    ]
+                ],
+                A,
+            )
         if k == "oval":
             b = math.sqrt(A / (math.pi * 1.25))
             a = 1.25 * b
             Ww, Dd = r10(2 * b), r10(2 * a)
             Ww, Dd = self.orient(Ww, Dd)
-            poly = [(Dd / 2 + Dd / 2 * math.cos(2 * math.pi * i / 32 + math.pi),
-                     Ww / 2 * math.sin(2 * math.pi * i / 32 + math.pi)) for i in range(32)]
+            poly = [
+                (
+                    Dd / 2 + Dd / 2 * math.cos(2 * math.pi * i / 32 + math.pi),
+                    Ww / 2 * math.sin(2 * math.pi * i / 32 + math.pi),
+                )
+                for i in range(32)
+            ]
             return Shape(f"oval, about {Ww}' x {Dd}'", [poly], A)
         if k == "hex":
             s = math.sqrt(A / 2.598)
-            pts = [(0, -s / 2), (0, s / 2), (s * 0.866, s), (s * 1.732, s / 2), (s * 1.732, -s / 2), (s * 0.866, -s)]
+            pts = [
+                (0, -s / 2),
+                (0, s / 2),
+                (s * 0.866, s),
+                (s * 1.732, s / 2),
+                (s * 1.732, -s / 2),
+                (s * 0.866, -s),
+            ]
             return Shape(f"hexagonal, {s:.0f}' sides", [pts], A)
         if k == "oct":
             s = math.sqrt(A / 4.828)
             c = s / math.sqrt(2)
-            pts = [(0, -s / 2), (0, s / 2), (c, s / 2 + c), (c + s, s / 2 + c), (2 * c + s, s / 2),
-                   (2 * c + s, -s / 2), (c + s, -s / 2 - c), (c, -s / 2 - c)]
+            pts = [
+                (0, -s / 2),
+                (0, s / 2),
+                (c, s / 2 + c),
+                (c + s, s / 2 + c),
+                (2 * c + s, s / 2),
+                (2 * c + s, -s / 2),
+                (c + s, -s / 2 - c),
+                (c, -s / 2 - c),
+            ]
             return Shape(f"octagonal, {s:.0f}' sides", [pts], A)
         raise ValueError(k)
 
@@ -865,43 +1144,89 @@ class Generator:
         if row.key == "magic":
             sh.notes.append(self.magic_pool())
         elif row.key != "none":
-            sh.notes.append({"pool": "Pool, no monster", "pool_monster": "Pool with a monster (Appendix C)",
-                             "pool_monster_treasure": "Pool with a monster and treasure (Appendix C, TABLE V.G)",
-                             "lake": "Lake, no monsters", "lake_monster": "Lake with monsters (Appendix C)",
-                             "enchanted": "Enchanted lake (90% chance of a guardian monster)"}.get(row.key, what))
+            sh.notes.append(
+                {
+                    "pool": "Pool, no monster",
+                    "pool_monster": "Pool with a monster (Appendix C)",
+                    "pool_monster_treasure": "Pool with a monster and treasure (Appendix C, TABLE V.G)",
+                    "lake": "Lake, no monsters",
+                    "lake_monster": "Lake with monsters (Appendix C)",
+                    "enchanted": "Enchanted lake (90% chance of a guardian monster)",
+                }.get(row.key, what)
+            )
 
     def magic_pool(self):
         row = TABLE_VIII_C.roll(self, "the magic pool")
         if row.key == "gold":
             r = self.r(20, "what the pool turns gold into (1-11 platinum, 12-20 lead)")
-            return "Magic pool: turns gold to " + ("platinum" if r <= 11 else "lead") + ", one time only"
+            return (
+                "Magic pool: turns gold to "
+                + ("platinum" if r <= 11 else "lead")
+                + ", one time only"
+            )
         if row.key == "stat":
-            sign = "add" if self.r(6, "add (1-3) or subtract (4-6)") <= 3 else "subtract"
-            stat = ["strength", "intelligence", "wisdom", "dexterity", "constitution", "charisma"][
-                self.r(6, "characteristic (1 str, 2 int, 3 wis, 4 dex, 5 con, 6 cha)") - 1]
+            sign = (
+                "add" if self.r(6, "add (1-3) or subtract (4-6)") <= 3 else "subtract"
+            )
+            stat = [
+                "strength",
+                "intelligence",
+                "wisdom",
+                "dexterity",
+                "constitution",
+                "charisma",
+            ][
+                self.r(6, "characteristic (1 str, 2 int, 3 wis, 4 dex, 5 con, 6 cha)")
+                - 1
+            ]
             amt = self.r(3, "points")
             return f"Magic pool: one time only, will {sign} {amt} point(s) of {stat} for all who stand in it"
         if row.key == "talking":
             n = self.r(20, "the pool's alignment")
-            al = "lawful good" if n <= 6 else "lawful evil" if n <= 9 else "chaotic good" if n <= 12 else \
-                "chaotic evil" if n <= 17 else "neutral"
+            al = (
+                "lawful good"
+                if n <= 6
+                else (
+                    "lawful evil"
+                    if n <= 9
+                    else (
+                        "chaotic good"
+                        if n <= 12
+                        else "chaotic evil" if n <= 17 else "neutral"
+                    )
+                )
+            )
             return f"Talking pool ({al}): grants 1 wish to characters of its alignment, damages others 1-20 (wish can be withheld up to 1 day)"
-        n = self.r(20, "where the transporter pool leads (1-7 surface, 8-12 elsewhere on level, 13-16 one level down, 17-20 100 miles away)")
-        dest = "back to the surface" if n <= 7 else "elsewhere on the level" if n <= 12 else \
-            "1 level down" if n <= 16 else "100 miles away (outdoor adventure)"
+        n = self.r(
+            20,
+            "where the transporter pool leads (1-7 surface, 8-12 elsewhere on level, 13-16 one level down, 17-20 100 miles away)",
+        )
+        dest = (
+            "back to the surface"
+            if n <= 7
+            else (
+                "elsewhere on the level"
+                if n <= 12
+                else "1 level down" if n <= 16 else "100 miles away (outdoor adventure)"
+            )
+        )
         return f"Transporter pool: leads {dest}"
 
     def roll_cave(self):
         row = TABLE_VIII.roll(self)
         sizes, flag = row.data
         if row.key == "mammoth":
-            a = 250 + 10 * (self.r(6, "mammoth cavern width, 250' + 10' per pip over 1") - 1)
-            b = 350 + 10 * (self.r(6, "mammoth cavern length, 350' + 10' per pip over 1") - 1)
+            a = 250 + 10 * (
+                self.r(6, "mammoth cavern width, 250' + 10' per pip over 1") - 1
+            )
+            b = 350 + 10 * (
+                self.r(6, "mammoth cavern length, 350' + 10' per pip over 1") - 1
+            )
             sizes = [(a, b)]
         polys, sq = [], 0
         placed = []
         u0 = 0.0
-        for (a, b) in sizes:
+        for a, b in sizes:
             across, deep = self.orient(a, b)
             vshift = 0.0
             if placed:
@@ -937,7 +1262,8 @@ class Generator:
         """Position a shape so that its near wall is centred (as nearly as the grid allows) on P.
 
         Rooms are checked strictly against *everything* already mapped (the `allowed` argument is deliberately
-        ignored): a room only ever needs to touch its parent along a shared wall, never overlap it."""
+        ignored): a room only ever needs to touch its parent along a shared wall, never overlap it.
+        """
         n = unit(h + 90)
         s = 0.0
         if aligned(h):
@@ -947,19 +1273,36 @@ class Generator:
                 s = 0.0
             elif s < -5:
                 s += 10
-            if not (sh.vmin <= -s - pw / 2.0 + 1e-6 and -s + pw / 2.0 <= sh.vmax + 1e-6):
+            if not (
+                sh.vmin <= -s - pw / 2.0 + 1e-6 and -s + pw / 2.0 <= sh.vmax + 1e-6
+            ):
                 s = 0.0
         O = add(P, mul(n, s))
         f = unit(h)
-        world = [[add(add(O, mul(f, u)), mul(n, v)) for u, v in poly] for poly in sh.polys]
+        world = [
+            [add(add(O, mul(f, u)), mul(n, v)) for u, v in poly] for poly in sh.polys
+        ]
         if not self.fits(world, set()):
             return None, None
         return O, world
 
-    def build_room(self, P, h, kind, allowed, open_ids=(), fixed=None, force_contents=None, pw=10, make_exits=True):
+    def build_room(
+        self,
+        P,
+        h,
+        kind,
+        allowed,
+        open_ids=(),
+        fixed=None,
+        force_contents=None,
+        pw=10,
+        make_exits=True,
+    ):
         """Roll shape/size, make it fit, then exits and contents.  Returns the Room or None."""
         if self.room_count >= self.max_areas:
-            self.say("  (The level is already as big as planned, so nothing more is added here.)")
+            self.say(
+                "  (The level is already as big as planned, so nothing more is added here.)"
+            )
             return None
         tried = 0
         sh = fixed
@@ -970,7 +1313,9 @@ class Generator:
             if O is not None:
                 break
             tried += 1
-            self.say(f"  A {sh.name} {kind} will not fit there. Per the rules I roll again until something fits.")
+            self.say(
+                f"  A {sh.name} {kind} will not fit there. Per the rules I roll again until something fits."
+            )
             sh = None
             if tried >= 6:
                 sh = rect_shape(10, 10) if kind == "room" else rect_shape(20, 20)
@@ -988,20 +1333,36 @@ class Generator:
         room = Room(area, O, h, sh, kind, set(allowed) | {area.id})
         self.rooms.append(room)
         what = sh.name if akind == "cave" else f"{sh.name} {kind}"
-        self.say(f"  >>> Area {area.label}: a {what} (about {sh.sqft:.0f} sq. ft.), "
-                 f"entered at {self.loc(P)} heading {compass(h)}.")
+        self.say(
+            f"  >>> Area {area.label}: a {what} (about {sh.sqft:.0f} sq. ft.), "
+            f"entered at {self.loc(P)} heading {compass(h)}."
+        )
         for t in sh.notes:
             self.note(area, t)
         for ftype, u, v, r in sh.features:
             c = room.to_world(u, v)
             if ftype in ("pool", "lake"):
                 rr = r if isinstance(r, tuple) else (r, r)
-                poly = [add(c, (rr[0] * math.cos(t), rr[1] * math.sin(t)))
-                        for t in [2 * math.pi * i / 24 for i in range(24)]]
+                poly = [
+                    add(c, (rr[0] * math.cos(t), rr[1] * math.sin(t)))
+                    for t in [2 * math.pi * i / 24 for i in range(24)]
+                ]
                 if abs(h % 360) in (90, 270):
-                    poly = [add(c, (rr[1] * math.cos(t), rr[0] * math.sin(t)))
-                            for t in [2 * math.pi * i / 24 for i in range(24)]]
-                self.water.append(dict(kind=ftype, poly=poly, bridge=None, pos=c, h=h, length=0, width=0))
+                    poly = [
+                        add(c, (rr[1] * math.cos(t), rr[0] * math.sin(t)))
+                        for t in [2 * math.pi * i / 24 for i in range(24)]
+                    ]
+                self.water.append(
+                    dict(
+                        kind=ftype,
+                        poly=poly,
+                        bridge=None,
+                        pos=c,
+                        h=h,
+                        length=0,
+                        width=0,
+                    )
+                )
             else:
                 self.extras.append((ftype, c[0], c[1], r))
         if make_exits:
@@ -1025,14 +1386,17 @@ class Generator:
         """Probe the named wall at position t.  Returns (world point, outward heading) for the real boundary of the
         shape, or None if the shape has no wall of that kind there (e.g. the empty corner of a triangle's bounding
         box).  For rectangles this is just the bounding-box wall.  For other shapes the heading is the true outward
-        normal of the edge that was hit, so whatever is built beyond it sits flush against that edge."""
+        normal of the edge that was hit, so whatever is built beyond it sits flush against that edge.
+        """
         out, fixed, lo, hi, which = self.wall_geom(room, wall)
         sh = room.shape
         if sh.is_rect:
             pt = room.to_world(fixed, t) if which == "u" else room.to_world(t, fixed)
             return pt, out
         if which == "u":
-            start, step = (fixed, t), ((-1.0, 0.0) if wall == "opposite" else (1.0, 0.0))
+            start, step = (fixed, t), (
+                (-1.0, 0.0) if wall == "opposite" else (1.0, 0.0)
+            )
         else:
             start, step = (t, fixed), ((0.0, -1.0) if wall == "left" else (0.0, 1.0))
 
@@ -1056,7 +1420,9 @@ class Generator:
                 L2 = ex * ex + ey * ey
                 if L2 < 1e-12:
                     continue
-                f = max(0.0, min(1.0, ((pin[0] - a[0]) * ex + (pin[1] - a[1]) * ey) / L2))
+                f = max(
+                    0.0, min(1.0, ((pin[0] - a[0]) * ex + (pin[1] - a[1]) * ey) / L2)
+                )
                 q = (a[0] + f * ex, a[1] + f * ey)
                 L = math.sqrt(L2)
                 cands.append((math.dist(pin, q), q, (-ey / L, ex / L)))
@@ -1064,12 +1430,13 @@ class Generator:
         for _, q, nrm in cands[:12]:
             for sg in (1, -1):
                 nv = (nrm[0] * sg, nrm[1] * sg)
-                if (not inside((q[0] + nv[0] * 0.3, q[1] + nv[1] * 0.3)) and
-                        inside((q[0] - nv[0] * 0.3, q[1] - nv[1] * 0.3))):
+                if not inside((q[0] + nv[0] * 0.3, q[1] + nv[1] * 0.3)) and inside(
+                    (q[0] - nv[0] * 0.3, q[1] - nv[1] * 0.3)
+                ):
                     hd = snap_h(room.h + math.degrees(math.atan2(nv[1], nv[0])))
                     if angdiff(hd, out) <= 45 + 1e-6:
                         return room.to_world(*q), hd
-                    return None          # the nearest real wall faces some other way
+                    return None  # the nearest real wall faces some other way
         return None
 
     def open_neighbors(self, aid):
@@ -1087,7 +1454,11 @@ class Generator:
             q = add(add(pt, mul(n, off)), mul(o, 1.25))
             for layer in (self.owner, self.owner2):
                 i, j = int(q[0] / CS), int(q[1] / CS)
-                if 0 <= j < layer.shape[0] and 0 <= i < layer.shape[1] and int(layer[j, i]) in openers:
+                if (
+                    0 <= j < layer.shape[0]
+                    and 0 <= i < layer.shape[1]
+                    and int(layer[j, i]) in openers
+                ):
                     return False
             off += 2.5
         if any(math.dist(d.pos, pt) < half for d in self.doors):
@@ -1113,8 +1484,11 @@ class Generator:
         if not slots:
             return None, None
         if len(slots) > 1:
-            idx = self.r(len(slots), f"which of the {len(slots)} usable 10' sections of the {wall} wall "
-                                     f"the {why} is in")
+            idx = self.r(
+                len(slots),
+                f"which of the {len(slots)} usable 10' sections of the {wall} wall "
+                f"the {why} is in",
+            )
         else:
             idx = 1
         t, pt, hd = slots[idx - 1]
@@ -1131,7 +1505,9 @@ class Generator:
                 if not self.section_is_wall(room, p2, hd, width / 2.0):
                     continue
                 m = (dot(p2, n) - width / 2.0) % 10
-                if (m < 1e-6 or abs(m - 10) < 1e-6) and (best is None or abs(k) < abs(best[0])):
+                if (m < 1e-6 or abs(m - 10) < 1e-6) and (
+                    best is None or abs(k) < abs(best[0])
+                ):
                     best = (k, p2)
             if best:
                 pt = best[1]
@@ -1144,20 +1520,28 @@ class Generator:
             if lo <= n <= hi:
                 break
         if thr is None and small == "d4":
-            self.say(f"Rolling on TABLE V.C: NUMBER OF EXITS. The d20 came up {n}, which gives 1-4 exits (any size), "
-                     f"so I roll a d4 for the number.")
+            self.say(
+                f"Rolling on TABLE V.C: NUMBER OF EXITS. The d20 came up {n}, which gives 1-4 exits (any size), "
+                f"so I roll a d4 for the number."
+            )
             count = self.r(4, "the number of exits")
         elif thr is None:
             count = 1
-            self.say(f"Rolling on TABLE V.C: NUMBER OF EXITS. The d20 came up {n}, which gives exactly 1 exit "
-                     f"(a door in a chamber, a passage in a room).")
+            self.say(
+                f"Rolling on TABLE V.C: NUMBER OF EXITS. The d20 came up {n}, which gives exactly 1 exit "
+                f"(a door in a chamber, a passage in a room)."
+            )
         else:
             count = small if sq <= thr else big
-            self.say(f"Rolling on TABLE V.C: NUMBER OF EXITS. The d20 came up {n}; this space is about {sq:.0f} sq. ft., "
-                     f"{'up to' if sq <= thr else 'over'} {thr}, so it has {count} exit(s).")
+            self.say(
+                f"Rolling on TABLE V.C: NUMBER OF EXITS. The d20 came up {n}; this space is about {sq:.0f} sq. ft., "
+                f"{'up to' if sq <= thr else 'over'} {thr}, so it has {count} exit(s)."
+            )
         if count == 0:
-            self.say(f"  No obvious exits, so every 10' of wall gets checked for a secret door "
-                     f"(d20, 1 = secret door [my call]).")
+            self.say(
+                f"  No obvious exits, so every 10' of wall gets checked for a secret door "
+                f"(d20, 1 = secret door [my call])."
+            )
             self.zero_exit_search(room)
             return
         for i in range(count):
@@ -1179,7 +1563,9 @@ class Generator:
         room.exit_pts.append(pt)
         beyond = self.mapped_at(add(pt, mul(unit(out), 4)))
         if beyond != 0:
-            self.say("  Beyond it is already-mapped space; it simply links back. [my call]")
+            self.say(
+                "  Beyond it is already-mapped space; it simply links back. [my call]"
+            )
             self.doors.append(Door(pt, out, "secret"))
             return
         self.beyond_door(pt, out, out, {room.area.id}, "ahead", door_kind="secret")
@@ -1197,19 +1583,28 @@ class Generator:
             pt, out = self.pick_exit_point(room, wall, pw, "exit")
             if pt is not None:
                 break
-            self.say(f"  There is no solid stretch of {wall} wall to put an exit in (it is open, already has a door, or "
-                     f"the shape has no wall there), so I roll TABLE V.D again. [my call]")
+            self.say(
+                f"  There is no solid stretch of {wall} wall to put an exit in (it is open, already has a door, or "
+                f"the shape has no wall there), so I roll TABLE V.D again. [my call]"
+            )
         if pt is None:
             self.say("  No usable wall could be found; the exit is dropped. [my call]")
             return
         if self.mapped_at(add(pt, mul(unit(out), 5))) != 0:
-            self.say("  The space just beyond that wall is already mapped (or is off the sheet).")
+            self.say(
+                "  The space just beyond that wall is already mapped (or is off the sheet)."
+            )
             sub = TABLE_V_D_MAPPED.roll(self)
             if sub.key in ("secret", "oneway"):
                 room.exit_pts.append(pt)
                 self.doors.append(Door(pt, out, sub.key))
                 return
-            opp = {"opposite": "same", "same": "opposite", "left": "right", "right": "left"}[wall]
+            opp = {
+                "opposite": "same",
+                "same": "opposite",
+                "left": "right",
+                "right": "left",
+            }[wall]
             wall = opp
             pt, out = self.pick_exit_point(room, wall, pw, "exit")
             if pt is None or self.mapped_at(add(pt, mul(unit(out), 5))) != 0:
@@ -1218,7 +1613,9 @@ class Generator:
         room.exit_pts.append(pt)
         allowed = {room.area.id}
         if is_door:
-            self.say(f"  The chamber's exit is a door in the {wall} wall (the sheet: door in chamber, passage in room).")
+            self.say(
+                f"  The chamber's exit is a door in the {wall} wall (the sheet: door in chamber, passage in room)."
+            )
             self.beyond_door(pt, out, out, allowed, "ahead")
             return
         drow = TABLE_V_E.roll(self)
@@ -1226,10 +1623,21 @@ class Generator:
         for h2 in cands:
             if self.can_start(pt, h2, pw, set(), clip=(pt, out)):
                 if h2 != out + drow.data and drow.data:
-                    self.say("  (The first 45-degree direction does not suit the surroundings, so the other is used.)")
-                self.spawn(pt, h2, pw, set(), f"exit passage from area {room.area.label} (heading {compass(h2)})",
-                           clip=(pt, out), reach=0,
-                           open_to=[room.area.id], style=wd["style"], hazard=wd["hazard"])
+                    self.say(
+                        "  (The first 45-degree direction does not suit the surroundings, so the other is used.)"
+                    )
+                self.spawn(
+                    pt,
+                    h2,
+                    pw,
+                    set(),
+                    f"exit passage from area {room.area.label} (heading {compass(h2)})",
+                    clip=(pt, out),
+                    reach=0,
+                    open_to=[room.area.id],
+                    style=wd["style"],
+                    hazard=wd["hazard"],
+                )
                 return
         self.say("  There is no room for that exit passage; it is dropped. [my call]")
 
@@ -1238,7 +1646,9 @@ class Generator:
         a = room.area
         if force:
             row = force
-            self.say(f"  The contents of area {a.label} are fixed by the earlier result: it {row.text}.")
+            self.say(
+                f"  The contents of area {a.label} are fixed by the earlier result: it {row.text}."
+            )
         else:
             row = TABLE_V_F.roll(self, f"contents of area {a.label}")
         k = row.key
@@ -1246,7 +1656,10 @@ class Generator:
         if k == "empty":
             self.note(a, "Empty")
         elif k == "monster":
-            self.note(a, "Monster only (Appendix C, Dungeon Encounter Matrix -- not in the supplied pages)")
+            self.note(
+                a,
+                "Monster only (Appendix C, Dungeon Encounter Matrix -- not in the supplied pages)",
+            )
         elif k == "monster_treasure":
             self.note(a, "Monster (Appendix C, Dungeon Encounter Matrix)")
             self.treasure(a, True)
@@ -1259,15 +1672,37 @@ class Generator:
             if sub.key == "special":
                 self.note(a, "Special (balance of level / GM's choice)")
             else:
-                g = {"up1": "up 1", "up2": "up 2", "down1": "down 1", "down2": "down 2", "down3": "down 3"}[sub.key]
+                g = {
+                    "up1": "up 1",
+                    "up2": "up 2",
+                    "down1": "down 1",
+                    "down2": "down 2",
+                    "down3": "down 3",
+                }[sub.key]
                 self.mark(c, "S", f"stairway {g} level(s) in area {a.label}")
-                self.note(a, f"Stairway {g} level(s)" + (" (2 flights of stairs and a slanting passageway)" if sub.key == "down3" else ""))
+                self.note(
+                    a,
+                    f"Stairway {g} level(s)"
+                    + (
+                        " (2 flights of stairs and a slanting passageway)"
+                        if sub.key == "down3"
+                        else ""
+                    ),
+                )
 
     def treasure(self, area, with_monster):
         rolls = 2 if with_monster else 1
         parts = []
         for i in range(rolls):
-            row = TABLE_V_G.roll(self, "treasure" + (f", roll {i + 1} of 2 because a monster guards it" if with_monster else ""))
+            row = TABLE_V_G.roll(
+                self,
+                "treasure"
+                + (
+                    f", roll {i + 1} of 2 because a monster guards it"
+                    if with_monster
+                    else ""
+                ),
+            )
             mult = 1.1 if with_monster else 1.0
             if row.data:
                 name, amt = row.data
@@ -1281,28 +1716,56 @@ class Generator:
                 parts.append("a magic item (Magic Items Table)")
         cont = TABLE_V_H.roll(self, "what holds the treasure")
         which = self.d(20, "TABLE V.I (1-8) or V.J (9-20)")
-        prot = (TABLE_V_I if which <= 8 else TABLE_V_J).roll(self, "protection" if which <= 8 else "concealment")
-        self.note(area, f"Treasure: {' + '.join(parts)}; in {cont.key if cont.key == 'loose' else cont.text.split('in ')[-1]}; "
-                        f"{prot.text}")
+        prot = (TABLE_V_I if which <= 8 else TABLE_V_J).roll(
+            self, "protection" if which <= 8 else "concealment"
+        )
+        self.note(
+            area,
+            f"Treasure: {' + '.join(parts)}; in {cont.key if cont.key == 'loose' else cont.text.split('in ')[-1]}; "
+            f"{prot.text}",
+        )
 
     # ------------------------------------------------------------------ TABLE VII
     def trap(self, w=None, area=None, room=None):
         row = TABLE_VII.roll(self)
         k = row.key
-        pos = w.pos if w else room.to_world(room.shape.umax * 0.72, room.shape.vmin * 0.45)
+        pos = (
+            w.pos
+            if w
+            else room.to_world(room.shape.umax * 0.72, room.shape.vmin * 0.45)
+        )
         here = f"at {self.loc(pos)}"
         text = None
         if k == "secret_door":
-            n = self.r(20, "locating the secret door (non-elf finds it on 1-3; I assume a non-elf party) [my call]")
+            n = self.r(
+                20,
+                "locating the secret door (non-elf finds it on 1-3; I assume a non-elf party) [my call]",
+            )
             if n <= 3:
                 self.say("  The secret door is located.")
                 if w:
-                    side = 1 if self.r(2, "which wall the door is in (1 = left, 2 = right) [my call]") == 1 else -1
+                    side = (
+                        1
+                        if self.r(
+                            2,
+                            "which wall the door is in (1 = left, 2 = right) [my call]",
+                        )
+                        == 1
+                        else -1
+                    )
                     out = w.h + 90 * side
                     p = add(w.pos, mul(unit(out), w.w / 2.0))
-                    self.beyond_door(p, out, w.h, {w.area.id}, "side", door_kind="secret")
+                    self.beyond_door(
+                        p, out, w.h, {w.area.id}, "side", door_kind="secret"
+                    )
                 else:
-                    wall = ["opposite", "left", "right", "same"][self.r(4, "which wall (1 opposite, 2 left, 3 right, 4 same) [my call]") - 1]
+                    wall = ["opposite", "left", "right", "same"][
+                        self.r(
+                            4,
+                            "which wall (1 opposite, 2 left, 3 right, 4 same) [my call]",
+                        )
+                        - 1
+                    ]
                     pt, out = self.pick_exit_point(room, wall, 10, "secret door")
                     if pt is not None:
                         self.secret_exit(room, pt, out)
@@ -1310,21 +1773,42 @@ class Generator:
             self.say("  Unlocated secret doors go to die 6-7: a pit.")
             k = "pit"
         if k in ("pit", "pit_spikes", "pit_crush"):
-            text = {"pit": "Pit, 10' deep, 3 in 6 to fall in", "pit_spikes": "Pit, 10' deep with spikes, 3 in 6 to fall in",
-                    "pit_crush": "Pit, 10' deep, 3 in 6 to fall in; walls move together to crush victims in 2-5 rounds"}[k]
+            text = {
+                "pit": "Pit, 10' deep, 3 in 6 to fall in",
+                "pit_spikes": "Pit, 10' deep with spikes, 3 in 6 to fall in",
+                "pit_crush": "Pit, 10' deep, 3 in 6 to fall in; walls move together to crush victims in 2-5 rounds",
+            }[k]
             if k == "pit_crush":
-                text += f" (rolled {self.r(4, 'rounds to crush: 2-5 (d4+1)') + 1} rounds)"
+                text += (
+                    f" (rolled {self.r(4, 'rounds to crush: 2-5 (d4+1)') + 1} rounds)"
+                )
         elif k in ("elevator1", "elevator2", "elevator5"):
-            lv = {"elevator1": "1 level", "elevator2": "2 levels", "elevator5": "2-5 levels"}[k]
+            lv = {
+                "elevator1": "1 level",
+                "elevator2": "2 levels",
+                "elevator5": "2-5 levels",
+            }[k]
             text = f"20' x 20' elevator room, descends {lv}"
             if w and not room:
-                self.say("  The passage ends at a door straight ahead into a 20' x 20' elevator room.")
-                r2 = self.build_room(w.pos, w.h, "room", {w.area.id}, fixed=rect_shape(20, 20),
-                                     force_contents=TABLE_V_F.lookup(1), make_exits=False)
+                self.say(
+                    "  The passage ends at a door straight ahead into a 20' x 20' elevator room."
+                )
+                r2 = self.build_room(
+                    w.pos,
+                    w.h,
+                    "room",
+                    {w.area.id},
+                    fixed=rect_shape(20, 20),
+                    force_contents=TABLE_V_F.lookup(1),
+                    make_exits=False,
+                )
                 if r2:
                     self.doors.append(Door(w.pos, w.h, "door"))
-                    self.note(r2.area, text + " -- once entered it descends and will not ascend for "
-                              f"{60 if k == 'elevator5' else 30} turns")
+                    self.note(
+                        r2.area,
+                        text + " -- once entered it descends and will not ascend for "
+                        f"{60 if k == 'elevator5' else 30} turns",
+                    )
                     w.done = True
                     return
         elif k == "slide_wall":
@@ -1346,8 +1830,10 @@ class Generator:
             elif g.key == "sleep":
                 effect = f"sleep: the party sleeps {self.r(6, 'turns asleep', 2)} turns"
             elif g.key == "strength":
-                effect = (f"strength: +{self.r(6, 'points of strength')} to all fighters for "
-                          f"{self.r(10, 'hours')} hour(s)")
+                effect = (
+                    f"strength: +{self.r(6, 'points of strength')} to all fighters for "
+                    f"{self.r(10, 'hours')} hour(s)"
+                )
             elif g.key == "sickness":
                 effect = "sickness: return to the surface immediately"
             else:
@@ -1361,18 +1847,32 @@ class Generator:
             else:
                 text = f"Stone falls from the ceiling: {self.r(10, 'damage', 2)} h.p. unless save vs. petrification (a rolled example)"
         elif k == "illusion_wall":
-            n = self.r(20, "what the illusionary wall hides (1-6 pit, 7-10 chute, 11-20 chamber with monster and treasure)")
+            n = self.r(
+                20,
+                "what the illusionary wall hides (1-6 pit, 7-10 chute, 11-20 chamber with monster and treasure)",
+            )
             if n <= 6:
                 text = "Illusionary wall concealing a pit (10' deep, 3 in 6 to fall in)"
             elif n <= 10:
                 text = "Illusionary wall concealing a chute down 1 level"
             elif w:
-                side = 1 if self.r(2, "which side the hidden chamber is on (1 = left, 2 = right) [my call]") == 1 else -1
+                side = (
+                    1
+                    if self.r(
+                        2,
+                        "which side the hidden chamber is on (1 = left, 2 = right) [my call]",
+                    )
+                    == 1
+                    else -1
+                )
                 out = w.h + 90 * side
                 p = add(w.pos, mul(unit(out), w.w / 2.0))
-                self.say("  A chamber with monster and treasure lies behind an illusionary wall.")
-                r2 = self.build_room(p, out, "chamber", {w.area.id},
-                                     force_contents=TABLE_V_F.lookup(16))
+                self.say(
+                    "  A chamber with monster and treasure lies behind an illusionary wall."
+                )
+                r2 = self.build_room(
+                    p, out, "chamber", {w.area.id}, force_contents=TABLE_V_F.lookup(16)
+                )
                 if r2:
                     self.doors.append(Door(p, out, "illusion"))
                     return
@@ -1406,8 +1906,16 @@ class Generator:
         if k in ("down1", "down2", "down3"):
             n = self.r(20, f"a door closing egress for the day ({row.data} in 20)")
             closed = n <= row.data
-            self.say("  A door closes egress for the day!" if closed else "  No door closes the egress.")
-            self.stairs_poly(w, f"stairs down {row.data}" + (" (door closes egress)" if closed else ""), "down")
+            self.say(
+                "  A door closes egress for the day!"
+                if closed
+                else "  No door closes the egress."
+            )
+            self.stairs_poly(
+                w,
+                f"stairs down {row.data}" + (" (door closes egress)" if closed else ""),
+                "down",
+            )
             w.done = True
         elif k == "up1":
             self.stairs_poly(w, "stairs up 1 level", "up")
@@ -1415,15 +1923,25 @@ class Generator:
         elif k in ("up_dead", "down_dead"):
             chute = self.r(6, "a chute (1 in 6)") == 1
             lv = 2 if k == "up_dead" else 1
-            self.say(f"  A hidden chute down {lv} level(s) is there!" if chute else "  No chute; it really is a dead end.")
-            self.stairs_poly(w, ("stairs up, dead end" if k == "up_dead" else "stairs down, dead end") +
-                             (f"; hidden chute down {lv} level(s)" if chute else ""), "up" if k == "up_dead" else "down")
+            self.say(
+                f"  A hidden chute down {lv} level(s) is there!"
+                if chute
+                else "  No chute; it really is a dead end."
+            )
+            self.stairs_poly(
+                w,
+                ("stairs up, dead end" if k == "up_dead" else "stairs down, dead end")
+                + (f"; hidden chute down {lv} level(s)" if chute else ""),
+                "up" if k == "up_dead" else "down",
+            )
             w.done = True
-        else:   # up_down: stairs then a chamber
+        else:  # up_down: stairs then a chamber
             ok = self.stairs_poly(w, "stairs up 1 then down 2 (net down 1)", "down")
             if ok:
                 allowed = {w.area.id, self.next_id - 1}
-                self.build_room(w.pos, w.h, "chamber", allowed, open_ids=[self.next_id - 1])
+                self.build_room(
+                    w.pos, w.h, "chamber", allowed, open_ids=[self.next_id - 1]
+                )
             w.done = True
 
     def stairs_poly(self, w, text, direction):
@@ -1431,14 +1949,18 @@ class Generator:
         poly = rect(w.pos, w.h, length, w.w)
         a = self.new_area("stairs", text)
         if not self.fits([poly], {w.area.id}):
-            self.say(f"  There is no room to draw the stairs, so they are only noted: {text}.")
+            self.say(
+                f"  There is no room to draw the stairs, so they are only noted: {text}."
+            )
             self.mark(w.pos, "S", text)
             self.next_id -= 1
             del self.areas[a.id]
             return False
         self.commit(a, [poly])
         self.connect(w.area.id, a.id)
-        self.stairs.append(dict(pos=w.pos, h=w.h, length=length, width=w.w, direction=direction))
+        self.stairs.append(
+            dict(pos=w.pos, h=w.h, length=length, width=w.w, direction=direction)
+        )
         self.mark(w.pos, "S", text)
         w.pos = add(w.pos, mul(unit(w.h), length))
         return True
@@ -1448,19 +1970,28 @@ class Generator:
         cx = (int(self.W / 20)) * 10 + 5.0
         cy = (int(self.H / 20)) * 10.0
         if start == "random":
-            n = self.r(6, "the starting area (1-5 = the pre-drawn starter areas, 6 = go straight to TABLE V)")
+            n = self.r(
+                6,
+                "the starting area (1-5 = the pre-drawn starter areas, 6 = go straight to TABLE V)",
+            )
             start = str(n) if n <= 5 else "room"
         if start == "room":
-            self.say("Starting with a room: the stairway down from the level above leads to a room, so go to TABLE V.")
+            self.say(
+                "Starting with a room: the stairway down from the level above leads to a room, so go to TABLE V."
+            )
             P = (cx, cy - 20)
             self.origin = P
             a = self.new_area("stairs", "stairway down to the level (arrival)")
             poly = rect((cx, cy - 20), 90, 20, 10)
             self.commit(a, [poly])
-            self.stairs.append(dict(pos=(cx, cy - 20), h=90, length=20.0, width=10, direction="start"))
+            self.stairs.append(
+                dict(pos=(cx, cy - 20), h=90, length=20.0, width=10, direction="start")
+            )
             self.build_room((cx, cy), 90, "room", {a.id}, open_ids=[a.id])
         else:
-            self.say(f"Starting with starter area {start} (as drawn on the 'Start Areas for Random Dungeon' sheet).")
+            self.say(
+                f"Starting with starter area {start} (as drawn on the 'Start Areas for Random Dungeon' sheet)."
+            )
             self.build_start_area(int(start), cx, cy)
 
     def build_start_area(self, n, cx, cy):
@@ -1475,9 +2006,18 @@ class Generator:
         ids = []
         sa = self.new_area("stairs", "stairway down to the level (arrival)")
         x0, y0, x1, y1 = spec["stairs"]
-        self.commit(sa, [[conv((x0, y0)), conv((x1, y0)), conv((x1, y1)), conv((x0, y1))]])
-        self.stairs.append(dict(pos=conv(((x0 + x1) / 2, y0)), h=90, length=(y1 - y0) * 10.0, width=(x1 - x0) * 10.0,
-                                direction="start"))
+        self.commit(
+            sa, [[conv((x0, y0)), conv((x1, y0)), conv((x1, y1)), conv((x0, y1))]]
+        )
+        self.stairs.append(
+            dict(
+                pos=conv(((x0 + x1) / 2, y0)),
+                h=90,
+                length=(y1 - y0) * 10.0,
+                width=(x1 - x0) * 10.0,
+                direction="start",
+            )
+        )
         self.origin = conv(((x0 + x1) / 2, y1))
         ids.append(sa.id)
         made = []
@@ -1488,37 +2028,65 @@ class Generator:
             self.commit(a, [[conv(p) for p in pts]])
             made.append((a, pts))
         # open connections between touching pieces
-        allobjs = [(sa, spec["stairs"] and [(x0, y0), (x1, y0), (x1, y1), (x0, y1)])] + made
+        allobjs = [
+            (sa, spec["stairs"] and [(x0, y0), (x1, y0), (x1, y1), (x0, y1)])
+        ] + made
         for i, (a, pa) in enumerate(allobjs):
-            for b, pb in allobjs[i + 1:]:
+            for b, pb in allobjs[i + 1 :]:
                 if self.touch(pa, pb):
                     self.connect(a.id, b.id)
         ids += [a.id for a, _ in made]
         for a, _ in made:
             self.note(a, "Starting area (left empty)") if a.label else None
+
         def pieces_at(x, y):
             """Ids of the starter pieces whose outline contains (x, y): the only things a door or passage there
             may touch."""
-            return {piece.id for piece, pts in allobjs
-                    if (min(q[0] for q in pts) - 1e-6 <= x <= max(q[0] for q in pts) + 1e-6 and
-                        min(q[1] for q in pts) - 1e-6 <= y <= max(q[1] for q in pts) + 1e-6)}
+            return {
+                piece.id
+                for piece, pts in allobjs
+                if (
+                    min(q[0] for q in pts) - 1e-6 <= x <= max(q[0] for q in pts) + 1e-6
+                    and min(q[1] for q in pts) - 1e-6
+                    <= y
+                    <= max(q[1] for q in pts) + 1e-6
+                )
+            }
 
-        for (x, y, hd) in spec["doors"]:
+        for x, y, hd in spec["doors"]:
             p = conv((x, y))
-            self.say(f"  A door at {self.loc(p)} facing {compass(hd)}; rolling for what lies beyond it.")
+            self.say(
+                f"  A door at {self.loc(p)} facing {compass(hd)}; rolling for what lies beyond it."
+            )
             self.beyond_door(p, hd, hd, pieces_at(x, y), "ahead")
-        for (x, y, hd) in spec["ends"]:
+        for x, y, hd in spec["ends"]:
             p = conv((x, y))
             here = pieces_at(x, y)
-            nw = self.spawn(p, hd, 10, here, f"passage leaving the starting area (heading {compass(hd)})")
-            for pid in here:          # it continues the corridor/room it leaves from: no wall between them
+            nw = self.spawn(
+                p,
+                hd,
+                10,
+                here,
+                f"passage leaving the starting area (heading {compass(hd)})",
+            )
+            for (
+                pid
+            ) in (
+                here
+            ):  # it continues the corridor/room it leaves from: no wall between them
                 self.connect(pid, nw.area.id)
         self.say("")
 
     @staticmethod
     def touch(pa, pb):
         def bb(p):
-            return min(x for x, y in p), min(y for x, y in p), max(x for x, y in p), max(y for x, y in p)
+            return (
+                min(x for x, y in p),
+                min(y for x, y in p),
+                max(x for x, y in p),
+                max(y for x, y in p),
+            )
+
         a, b = bb(pa), bb(pb)
         return a[0] <= b[2] and b[0] <= a[2] and a[1] <= b[3] and b[1] <= a[3]
 
@@ -1539,11 +2107,18 @@ class Generator:
             for poly in self.areas[aid].polys:
                 xs = [p[0] / res for p in poly]
                 ys = [p[1] / res for p in poly]
-                i0, i1 = max(0, int(math.floor(min(xs)))), min(W, int(math.ceil(max(xs))))
-                j0, j1 = max(0, int(math.floor(min(ys)))), min(H, int(math.ceil(max(ys))))
+                i0, i1 = max(0, int(math.floor(min(xs)))), min(
+                    W, int(math.ceil(max(xs)))
+                )
+                j0, j1 = max(0, int(math.floor(min(ys)))), min(
+                    H, int(math.ceil(max(ys)))
+                )
                 if i1 <= i0 or j1 <= j0:
                     continue
-                X, Y = np.meshgrid((np.arange(i0, i1) + 0.5) + JX / res, (np.arange(j0, j1) + 0.5) + JY / res)
+                X, Y = np.meshgrid(
+                    (np.arange(i0, i1) + 0.5) + JX / res,
+                    (np.arange(j0, j1) + 0.5) + JY / res,
+                )
                 inside = pip(X, Y, list(zip(xs, ys)))
                 sub = fine[j0:j1, i0:i1]
                 vals, counts = np.unique(sub[inside], return_counts=True)
@@ -1555,18 +2130,21 @@ class Generator:
         for (p, q), c in sorted(pairs.items()):
             if (p, q) in self.open_pairs:
                 continue
-            if c * res * res < min_area:       # ignore 1-2 sq. ft. rasterisation slivers at junction corners
+            if (
+                c * res * res < min_area
+            ):  # ignore 1-2 sq. ft. rasterisation slivers at junction corners
                 continue
             # Overlapping and not joined: either a real overlap (not even "allowed"), or a deliberate junction
             # overlap that was never marked open -- which the renderer would draw as a spurious wall.
             self.overlaps.append((p, q, c * res * res))
         return self.overlaps
 
-
     # ------------------------------------------------------------------ the side record
     def side_record_text(self):
         out = ["SIDE RECORD (monsters, treasure, tricks and traps)", ""]
-        for a in sorted(self.areas.values(), key=lambda a: (a.label is None, a.label or 0)):
+        for a in sorted(
+            self.areas.values(), key=lambda a: (a.label is None, a.label or 0)
+        ):
             if a.label and a.notes:
                 out.append(f"Area {a.label} ({a.name}):")
                 out += [f"   - {t}" for t in a.notes]
@@ -1576,18 +2154,25 @@ class Generator:
             out.append(f"   - {m.glyph}{m.num} at {self.loc(m.pos)}: {m.text}")
         # terrain that is drawn on the map but belongs to a passage, not to a numbered room
         out.append("")
-        out.append("Streams, rivers and chasms (light-blue/dark bands across a passage; positions are in feet "
-                   "east/north of the arrival stairs):")
+        out.append(
+            "Streams, rivers and chasms (light-blue/dark bands across a passage; positions are in feet "
+            "east/north of the arrival stairs):"
+        )
         crossings = [w for w in self.water if w["kind"] in ("stream", "river", "chasm")]
         for w in crossings:
-            out.append(f"   - {w['kind'].capitalize()}, {w['length']}' wide, crossing the {w['where']} "
-                       f"at {self.loc(w['pos'])}: {w['detail']}")
+            out.append(
+                f"   - {w['kind'].capitalize()}, {w['length']}' wide, crossing the {w['where']} "
+                f"at {self.loc(w['pos'])}: {w['detail']}"
+            )
         if not crossings:
             out.append("   - none")
         out.append("")
         out.append("Special passages:")
-        styles = {"col_center": "columns down the centre", "col_double": "a double row of columns",
-                  "gallery": "columns supporting 10'-wide upper galleries 20' above"}
+        styles = {
+            "col_center": "columns down the centre",
+            "col_double": "a double row of columns",
+            "gallery": "columns supporting 10'-wide upper galleries 20' above",
+        }
         found = False
         for a in sorted(self.areas.values(), key=lambda a: a.id):
             seen = {(sg["style"], sg["width"]) for sg in a.segments if sg["style"]}
@@ -1607,37 +2192,68 @@ def R_(x0, y0, x1, y1):
 
 
 STARTS = {
-    1: dict(stairs=(1, -2, 2, 0),
-            items=[("room", "central room", R_(0, 0, 3, 3)),
-                   ("passage", "passage north", R_(1, 3, 2, 5)),
-                   ("passage", "cross corridor", R_(-7, 1, 10, 2)),
-                   ("room", "left room", R_(-5, -3, -2, 3)),
-                   ("room", "right room", R_(5, -3, 8, 3))],
-            doors=[(-3.5, 3, 90), (6.5, 3, 90)],
-            ends=[(-7, 1.5, 180), (10, 1.5, 0), (1.5, 5, 90), (-4.5, -3, 225), (6.5, -3, 315)]),
-    2: dict(stairs=(0, -2, 1, 0),
-            items=[("room", "central room", R_(0, 0, 2, 4)),
-                   ("passage", "cross corridor", R_(-7, 1, 8, 2)),
-                   ("passage", "left side corridor", R_(-4, -1, -3, 5)),
-                   ("passage", "right side corridor", R_(5, -1, 6, 5))],
-            doors=[(0.5, 4, 90), (-7, 1.5, 180), (8, 1.5, 0)],
-            ends=[(-3.5, 5, 90), (5.5, 5, 90), (-3.5, -1, 270), (5.5, -1, 270)]),
-    3: dict(stairs=(0, -2, 1, 0),
-            items=[("passage", "cross corridor", R_(-4, 0, 5, 1)),
-                   ("room", "central room", R_(0, 1, 2, 5))],
-            doors=[(0.5, 5, 90), (1.5, 5, 90), (2, 3.5, 0)],
-            ends=[(-4, 0.5, 180), (5, 0.5, 0), (0, 4, 135), (2, 4, 45)]),
-    4: dict(stairs=(1, -2, 2, 0),
-            items=[("room", "start room", R_(0, 0, 3, 5))],
-            doors=[(1.5, 5, 90), (0, 3.5, 180), (0, 1.5, 180), (3, 3.5, 0), (3, 1.5, 0)],
-            ends=[]),
-    5: dict(stairs=(0, -2, 1, 0),
-            items=[("room", "trapezoid room", [(0, 0), (1, 0), (3.5, 4), (-2.5, 4)]),
-                   ("passage", "cross corridor", R_(-7, 1, 8, 2)),
-                   ("passage", "left stub", R_(-5, -1, -4, 1)),
-                   ("passage", "right stub", R_(4, -1, 5, 1)),
-                   ("passage", "long passage north", R_(0, 4, 1, 10)),
-                   ("room", "forked chamber", [(0, 10), (1, 10), (3, 12), (-2, 12)])],
-            doors=[(-1.5, 4, 90), (2.5, 4, 90)],
-            ends=[(-7, 1.5, 180), (8, 1.5, 0), (-4.5, -1, 270), (4.5, -1, 270), (-1, 12, 90), (2, 12, 90)]),
+    1: dict(
+        stairs=(1, -2, 2, 0),
+        items=[
+            ("room", "central room", R_(0, 0, 3, 3)),
+            ("passage", "passage north", R_(1, 3, 2, 5)),
+            ("passage", "cross corridor", R_(-7, 1, 10, 2)),
+            ("room", "left room", R_(-5, -3, -2, 3)),
+            ("room", "right room", R_(5, -3, 8, 3)),
+        ],
+        doors=[(-3.5, 3, 90), (6.5, 3, 90)],
+        ends=[
+            (-7, 1.5, 180),
+            (10, 1.5, 0),
+            (1.5, 5, 90),
+            (-4.5, -3, 225),
+            (6.5, -3, 315),
+        ],
+    ),
+    2: dict(
+        stairs=(0, -2, 1, 0),
+        items=[
+            ("room", "central room", R_(0, 0, 2, 4)),
+            ("passage", "cross corridor", R_(-7, 1, 8, 2)),
+            ("passage", "left side corridor", R_(-4, -1, -3, 5)),
+            ("passage", "right side corridor", R_(5, -1, 6, 5)),
+        ],
+        doors=[(0.5, 4, 90), (-7, 1.5, 180), (8, 1.5, 0)],
+        ends=[(-3.5, 5, 90), (5.5, 5, 90), (-3.5, -1, 270), (5.5, -1, 270)],
+    ),
+    3: dict(
+        stairs=(0, -2, 1, 0),
+        items=[
+            ("passage", "cross corridor", R_(-4, 0, 5, 1)),
+            ("room", "central room", R_(0, 1, 2, 5)),
+        ],
+        doors=[(0.5, 5, 90), (1.5, 5, 90), (2, 3.5, 0)],
+        ends=[(-4, 0.5, 180), (5, 0.5, 0), (0, 4, 135), (2, 4, 45)],
+    ),
+    4: dict(
+        stairs=(1, -2, 2, 0),
+        items=[("room", "start room", R_(0, 0, 3, 5))],
+        doors=[(1.5, 5, 90), (0, 3.5, 180), (0, 1.5, 180), (3, 3.5, 0), (3, 1.5, 0)],
+        ends=[],
+    ),
+    5: dict(
+        stairs=(0, -2, 1, 0),
+        items=[
+            ("room", "trapezoid room", [(0, 0), (1, 0), (3.5, 4), (-2.5, 4)]),
+            ("passage", "cross corridor", R_(-7, 1, 8, 2)),
+            ("passage", "left stub", R_(-5, -1, -4, 1)),
+            ("passage", "right stub", R_(4, -1, 5, 1)),
+            ("passage", "long passage north", R_(0, 4, 1, 10)),
+            ("room", "forked chamber", [(0, 10), (1, 10), (3, 12), (-2, 12)]),
+        ],
+        doors=[(-1.5, 4, 90), (2.5, 4, 90)],
+        ends=[
+            (-7, 1.5, 180),
+            (8, 1.5, 0),
+            (-4.5, -1, 270),
+            (4.5, -1, 270),
+            (-1, 12, 90),
+            (2, 12, 90),
+        ],
+    ),
 }
